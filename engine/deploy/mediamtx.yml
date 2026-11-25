@@ -1,0 +1,52 @@
+# MediaMTX config for the Docker stack.
+# Only settings that differ from MediaMTX defaults are listed here;
+# see ../../mediamtx.yml for every option with documentation.
+
+logLevel: info
+
+###############################################
+# Authentication
+#
+# Anyone may publish to live/<anything>;
+# only engine-agent (172.28.0.10) may read streams and use the API.
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+        path: ~^live/
+  - user: any
+    pass:
+    ips: ["172.28.0.10", "127.0.0.1", "::1"]
+    permissions:
+      - action: read
+      - action: api
+      - action: metrics
+
+###############################################
+# Control API (reachable only inside the Docker network)
+api: yes
+apiAddress: :9997
+
+###############################################
+# Protocols
+rtmp: yes          # OBS: Server rtmp://<host>:1935/live, Stream key <key>
+rtmpAddress: :1935
+srt: yes           # OBS: srt://<host>:8890?streamid=publish:live/<key>
+srtAddress: :8890
+rtsp: yes          # internal only: engine-agent's ffmpeg reads rtsp://mediamtx:8554/live/<key>
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+# HLS is produced by our ffmpeg ladder, not by MediaMTX.
+hls: no
+webrtc: no
+moq: no
+playback: no
+
+###############################################
+# Paths
+paths:
+  "~^live/[A-Za-z0-9_-]+$": {}

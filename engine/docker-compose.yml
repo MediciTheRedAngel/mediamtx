@@ -1,0 +1,79 @@
+# Streaming engine stack: MediaMTX + engine-agent + Postgres.
+#
+#   cd engine
+#   cp .env.example .env    # then set POSTGRES_PASSWORD, ENGINE_API_TOKEN, OBS_SERVER_URL
+#   docker compose up --build
+#
+name: vv-streaming-engine
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: engine
+      POSTGRES_USER: engine
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U engine -d engine"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Not published to the host. For local debugging with psql/DBeaver, uncomment:
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+    networks:
+      engine:
+        ipv4_address: 172.28.0.5
+
+  engine-agent:
+    build:
+      context: .
+      dockerfile: docker/engine-agent.Dockerfile
+    restart: unless-stopped
+    environment:
+      ENGINE_HTTP_ADDR: ":7100"
+      DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD}@postgres:5432/engine?sslmode=disable
+      MEDIAMTX_API_URL: http://mediamtx:9997
+      # Bearer token callers must send to POST /v1/streams.
+      ENGINE_API_TOKEN: ${ENGINE_API_TOKEN:?set ENGINE_API_TOKEN in .env}
+      # Returned to the caller as the OBS "Server" field.
+      OBS_SERVER_URL: ${OBS_SERVER_URL:?set OBS_SERVER_URL in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Registration API. Bound to localhost for development;
+      # on AWS, restrict with security groups instead.
+      - "${ENGINE_API_BIND:-127.0.0.1}:7100:7100"
+    networks:
+      engine:
+        # Fixed IP so MediaMTX auth can trust exactly this container.
+        ipv4_address: 172.28.0.10
+
+  mediamtx:
+    build:
+      context: ..
+      dockerfile: engine/docker/mediamtx.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      engine-agent:
+        condition: service_healthy
+    ports:
+      - "1935:1935"      # RTMP (OBS)
+      - "8890:8890/udp"  # SRT
+      # RTSP (8554) and the API (9997) stay inside the Docker network.
+    networks:
+      engine:
+        ipv4_address: 172.28.0.20
+
+networks:
+  engine:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  pgdata:
