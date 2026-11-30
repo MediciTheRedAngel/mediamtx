@@ -1,0 +1,43 @@
+# MediaMTX config for the Docker stack.
+# Only settings that differ from MediaMTX defaults are listed here;
+# see ../../mediamtx.yml for every option with documentation.
+
+logLevel: info
+
+###############################################
+# Authentication
+#
+# MediaMTX asks engine-agent before every action (see engine/cmd/engine-agent/auth.go):
+#   publish live/<key>     -> key must exist in Postgres, not revoked, under the stream limit
+#   read / api / metrics   -> only from engine-agent (172.28.0.10)
+#   anything else          -> denied
+authMethod: http
+authHTTPAddress: http://engine-agent:7100/internal/auth
+# Nothing skips the check (the default; listed here so it stays that way).
+authHTTPExclude: []
+
+###############################################
+# Control API (reachable only inside the Docker network)
+api: yes
+apiAddress: :9997
+
+###############################################
+# Protocols
+rtmp: yes          # OBS: Server rtmp://<host>:1935/live, Stream key <key>
+rtmpAddress: :1935
+srt: yes           # OBS: srt://<host>:8890?streamid=publish:live/<key>
+srtAddress: :8890
+rtsp: yes          # internal only: engine-agent's ffmpeg reads rtsp://mediamtx:8554/live/<key>
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+# HLS is produced by our ffmpeg ladder, not by MediaMTX.
+hls: no
+webrtc: no
+moq: no
+playback: no
+
+###############################################
+# Paths
+paths:
+  "~^live/[A-Za-z0-9_-]+$": {}
