@@ -10,8 +10,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -50,6 +52,23 @@ func run() error {
 	if obsServer == "" {
 		return errors.New("OBS_SERVER_URL is required")
 	}
+	mediamtxAPI := os.Getenv("MEDIAMTX_API_URL")
+	if mediamtxAPI == "" {
+		return errors.New("MEDIAMTX_API_URL is required")
+	}
+	// Only MediaMTX may call /internal/auth; only engine-agent may read streams and use the API.
+	mediamtxIP, err := netip.ParseAddr(os.Getenv("MEDIAMTX_IP"))
+	if err != nil {
+		return errors.New("MEDIAMTX_IP is required (an IP address)")
+	}
+	agentIP, err := netip.ParseAddr(os.Getenv("ENGINE_AGENT_IP"))
+	if err != nil {
+		return errors.New("ENGINE_AGENT_IP is required (an IP address)")
+	}
+	maxStreams, err := strconv.Atoi(getenv("MAX_STREAMS", "6"))
+	if err != nil || maxStreams < 1 {
+		return errors.New("MAX_STREAMS must be a positive number")
+	}
 
 	db, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
@@ -71,6 +90,15 @@ func run() error {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("POST /v1/streams", createStream(db, apiToken, obsServer))
+	mux.Handle("POST /internal/auth", &authorizer{
+		mediamtxIP: mediamtxIP,
+		agentIP:    agentIP,
+		maxStreams: maxStreams,
+		findStream: findStreamInDB(db),
+		livePaths:  livePathsFromMediaMTX(mediamtxAPI),
+		pending:    map[string]time.Time{},
+		now:        time.Now,
+	})
 
 	srv := &http.Server{
 		Addr:              addr,

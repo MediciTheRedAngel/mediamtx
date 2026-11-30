@@ -37,6 +37,11 @@ services:
       ENGINE_HTTP_ADDR: ":7100"
       DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD}@postgres:5432/engine?sslmode=disable
       MEDIAMTX_API_URL: http://mediamtx:9997
+      # Auth webhook: only MEDIAMTX_IP may call /internal/auth;
+      # ENGINE_AGENT_IP (this container) may read streams and use the MediaMTX API.
+      MEDIAMTX_IP: 172.28.0.20
+      ENGINE_AGENT_IP: 172.28.0.10
+      MAX_STREAMS: ${MAX_STREAMS:-6}
       # Bearer token callers must send to POST /v1/streams.
       ENGINE_API_TOKEN: ${ENGINE_API_TOKEN:?set ENGINE_API_TOKEN in .env}
       # Returned to the caller as the OBS "Server" field.

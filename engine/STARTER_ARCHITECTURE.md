@@ -62,15 +62,16 @@ Disabled: HLS, WebRTC, MoQ, playback. (HLS will come from our ffmpeg ladder, not
 Accepted paths: `live/<name>` where `<name>` is letters, digits, `-`, `_` (regex `~^live/[A-Za-z0-9_-]+$`).
 Anything else is rejected.
 
-Authentication (`authMethod: internal`):
+Authentication (`authMethod: http`): MediaMTX asks engine-agent `POST /internal/auth` before every
+action ([cmd/engine-agent/auth.go](cmd/engine-agent/auth.go)). Nothing is excluded from the check.
 
-| Who | Allowed actions |
+| Action | Allowed when |
 |---|---|
-| Anyone, any IP | `publish` on `live/...` |
-| 172.28.0.10 (engine-agent), loopback | `read`, `api`, `metrics` |
-| Everyone else | nothing (no reading, no playback, no API) |
+| `publish` on `live/<key>` | key is 64 hex chars, exists in `streams`, `revoked_at` is null, and fewer than `MAX_STREAMS` other streams are live (same key reconnecting is fine) |
+| `read`, `api`, `metrics` | request comes from 172.28.0.10 (engine-agent) |
+| anything else (`playback`, `pprof`, …) | never |
 
-> ⚠️ **Any stream key is accepted for publishing today.** There is no key check yet.
+If engine-agent or Postgres is down, every action is denied.
 
 ### 2.2 `engine-agent`
 
@@ -90,10 +91,13 @@ What it does today:
 - Serves `GET /healthz` → `200` if the database answers a ping, `503` otherwise. Used by the Docker health check.
 - Serves `POST /v1/streams` (needs `Authorization: Bearer $ENGINE_API_TOKEN`), body `{"name": "..."}` (1–100 chars)
   → `201 {id, name, streamKey, obsServer, createdAt}`. `id` is `st_` + 24 hex chars; `streamKey` is 64 hex chars, stored as-is.
+- Serves `POST /internal/auth` for MediaMTX (only accepted from `MEDIAMTX_IP`). To count live streams it calls
+  the MediaMTX API `GET /v3/paths/list`. A newly allowed publish holds its slot for 15 s until MediaMTX shows it online,
+  so two new streams can't both take the last slot.
 - Shuts down gracefully on SIGINT/SIGTERM (5 s timeout).
 - Logs JSON to stdout (`log/slog`).
 
-Not there yet: no list/revoke endpoints, no key check in MediaMTX, no ffmpeg jobs, no calls to MediaMTX.
+Not there yet: no list/revoke endpoints, revoking doesn't kick a live stream, no ffmpeg jobs.
 
 Environment:
 
@@ -101,7 +105,10 @@ Environment:
 |---|---|---|
 | `ENGINE_HTTP_ADDR` | `:7100` | yes |
 | `DATABASE_URL` | `postgres://engine:<pw>@postgres:5432/engine?sslmode=disable` | yes |
-| `MEDIAMTX_API_URL` | `http://mediamtx:9997` | not yet (reserved) |
+| `MEDIAMTX_API_URL` | `http://mediamtx:9997` | yes (live stream count) |
+| `MEDIAMTX_IP` | `172.28.0.20` | yes (only caller allowed on `/internal/auth`) |
+| `ENGINE_AGENT_IP` | `172.28.0.10` | yes (allowed to read streams / use the API) |
+| `MAX_STREAMS` | from `.env`, default 6 | yes |
 | `ENGINE_API_TOKEN` | from `.env`, ≥ 32 chars | yes (required) |
 | `OBS_SERVER_URL` | from `.env` | yes (required, returned as `obsServer`) |
 
@@ -146,6 +153,8 @@ streaming engine4/                  fork of bluenviron/mediamtx (v1.21.4 + 1 com
     ├── README.md                   how to run
     ├── cmd/engine-agent/main.go    HTTP server + Postgres pool + /healthz + POST /v1/streams
     ├── cmd/engine-agent/main_test.go  auth/validation tests for POST /v1/streams
+    ├── cmd/engine-agent/auth.go    POST /internal/auth (MediaMTX auth webhook)
+    ├── cmd/engine-agent/auth_test.go
     ├── internal/migrate/           migration runner + tests
     ├── migrations/                 numbered .sql files, embedded with go:embed
     ├── deploy/mediamtx.yml         MediaMTX config for Docker
@@ -180,10 +189,10 @@ version from `.git` — the build machine needs internet access and the `.git` f
 | Target (ARCHITECTURE.md) | Today |
 |---|---|
 | Stream registration API, keys in Postgres | `POST /v1/streams` done; list/revoke to do |
-| MediaMTX checks keys via HTTP auth webhook | `authMethod: internal`, any key accepted |
+| MediaMTX checks keys via HTTP auth webhook | done (`/internal/auth`), plus the stream limit |
 | 4-rendition ffmpeg ladder | ffmpeg installed in engine-agent image, not used |
 | Push segments to the serving/origin server | — |
-| 6-stream limit | — |
+| 6-stream limit | done (`MAX_STREAMS`) |
 | Thumbnails, Transcribe subtitles (EN/ES) | — |
 | Origin server, RAM buffer, S3, CloudFront, DVR | — (separate project) |
 | AWS deployment | local Docker only |
@@ -191,7 +200,8 @@ version from `.git` — the build machine needs internet access and the `.git` f
 ## 7. Known limitations
 
 - Not yet built or started; first run happens on the build workstation.
-- No key check — do not expose port 1935 publicly until the auth webhook exists.
+- Revoking a key (not built yet) won't disconnect a stream that is already live.
+- Keys travel in the RTMP URL unencrypted; use SRT with a passphrase or RTMPS later for public ingest.
 - Migrations are forward-only (no automatic down/rollback); undo a change with a new migration.
 - The migration runner has unit tests only; it has not yet run against a real Postgres.
 - Postgres password must be URL-safe (it is placed inside `DATABASE_URL`).

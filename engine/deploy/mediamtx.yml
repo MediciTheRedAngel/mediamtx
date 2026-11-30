@@ -7,23 +7,14 @@ logLevel: info
 ###############################################
 # Authentication
 #
-# Anyone may publish to live/<anything>;
-# only engine-agent (172.28.0.10) may read streams and use the API.
-authMethod: internal
-authInternalUsers:
-  - user: any
-    pass:
-    ips: []
-    permissions:
-      - action: publish
-        path: ~^live/
-  - user: any
-    pass:
-    ips: ["172.28.0.10", "127.0.0.1", "::1"]
-    permissions:
-      - action: read
-      - action: api
-      - action: metrics
+# MediaMTX asks engine-agent before every action (see engine/cmd/engine-agent/auth.go):
+#   publish live/<key>     -> key must exist in Postgres, not revoked, under the stream limit
+#   read / api / metrics   -> only from engine-agent (172.28.0.10)
+#   anything else          -> denied
+authMethod: http
+authHTTPAddress: http://engine-agent:7100/internal/auth
+# Nothing skips the check (the default; listed here so it stays that way).
+authHTTPExclude: []
 
 ###############################################
 # Control API (reachable only inside the Docker network)

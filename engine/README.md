@@ -8,6 +8,7 @@ Current state: [STARTER_ARCHITECTURE.md](STARTER_ARCHITECTURE.md) · Target desi
 ```
 engine/
 ├── cmd/engine-agent/main.go     HTTP server, Postgres pool, POST /v1/streams
+├── cmd/engine-agent/auth.go     POST /internal/auth (MediaMTX checks stream keys here)
 ├── internal/migrate/            migration runner (applies + records SQL files)
 ├── migrations/                  0001_create_streams.sql, … (embedded in the binary)
 ├── deploy/mediamtx.yml          MediaMTX config used in Docker
@@ -72,7 +73,9 @@ docker compose exec postgres psql -U engine -c \
   "SELECT version, name, applied_at, duration_ms FROM schema_migrations ORDER BY version"
 ```
 
-OBS test: Server `rtmp://<host>:1935/live`, Stream key: any letters/digits/`-`/`_`.
-**Any key is still accepted** by MediaMTX: keys are stored but not checked yet (auth webhook to do).
+OBS test: Server = `obsServer`, Stream key = `streamKey` from the response above.
+MediaMTX checks every key with engine-agent (`POST /internal/auth`): unknown or revoked keys
+are rejected, and so is a new stream once `MAX_STREAMS` (default 6) are live.
+Rejections show in `docker compose logs engine-agent` as `auth denied` with the reason.
 
 Local checks without Docker: `go vet ./... && go test ./...` (inside `engine/`).
